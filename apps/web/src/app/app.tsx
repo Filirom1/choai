@@ -25,6 +25,7 @@ import { isGitHubRemote, isGoogleDriveRemote } from "~/core/journal/remote"
 import { agreements as githubAgreements, token as githubToken } from "~/core/github/kept"
 import { exportBinaryResolution as exportGitHub, inspect as inspectGitHub, pull as githubPull, push as githubPush, resolve as resolveGitHub, unsent as githubUnsent, type Snag as GitHubSnag, type ResolutionFailure as GitHubResolutionFailure } from "~/core/github/sync"
 import type { FileSnapshot } from "~/core/sync/conflict"
+import { applyAutomaticReconciliations } from "~/core/sync/reconciliation"
 import { forgetResolution, resolutionsFor } from "~/core/sync/kept"
 import { remoteReviewRequest } from "~/core/sync/review-request"
 import {
@@ -783,6 +784,7 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
   const [syncing, setSyncing] = createSignal(false)
   const [syncMessage, setSyncMessage] = createSignal<string | undefined>()
   const [syncFailure, setSyncFailure] = createSignal<SyncFailure | undefined>()
+  const [automaticFailure, setAutomaticFailure] = createSignal<{ readonly path: string; readonly reason: SyncResolutionFailure }>()
   const [conflicts, setConflicts] = createSignal<readonly FileSnapshot[] | undefined>()
   const [selectedConflictPath, setSelectedConflictPath] = createSignal<string | undefined>()
   const onRemotePage = (): boolean => appPath(location.pathname) === REMOTES
@@ -897,15 +899,19 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
     setSyncing(true)
     setSyncMessage(undefined)
     setSyncFailure(undefined)
+    setAutomaticFailure(undefined)
     setConflicts(undefined)
     if (isGitHubRemote(current.remote)) {
       const inspected = await inspectGitHub()
       if (!inspected.ok) setSyncFailure({ at: "github", snag: inspected.error })
       else {
-        if (inspected.value.length > 0) {
-          setConflicts(inspected.value)
+        const reconciled = await applyAutomaticReconciliations(inspected.value, resolveGitHub)
+        const remaining = reconciled.ok ? reconciled.value : reconciled.error.pending
+        if (!reconciled.ok) setAutomaticFailure({ path: reconciled.error.snapshot.path, reason: reconciled.error.failure })
+        if (remaining.length > 0) {
+          setConflicts(remaining)
           setSyncMessage(t("remotes.reviewInRemote"))
-          noteRemoteChangeSnapshots(current.bookId, inspected.value)
+          noteRemoteChangeSnapshots(current.bookId, remaining)
         } else {
           noteRemoteChangeSnapshots(current.bookId, [])
           const pending = await githubUnsent(open() ?? current)
@@ -928,25 +934,29 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
         await keepDriveClientId(id)
         const inspected = await inspectDrive()
         if (!inspected.ok) setSyncFailure({ at: "drive", snag: inspected.error })
-        else if (inspected.value.length > 0) {
-          setConflicts(inspected.value)
-          setSyncMessage(t("remotes.reviewInRemote"))
-          noteRemoteChangeSnapshots(current.bookId, inspected.value)
-        }
         else {
-          noteRemoteChangeSnapshots(current.bookId, [])
-          const pending = await driveUnsent(open() ?? current)
-          const result = pending.length > 0 ? await drivePush() : await drivePull()
-          if (result.ok) setSyncMessage(t("remotes.syncDone"))
-          else if (result.error.at === "conflict" || result.error.at === "local-changes") {
-            const refreshed = await inspectDrive()
-            if (refreshed.ok && refreshed.value.length > 0) {
-              setConflicts(refreshed.value)
-              setSyncMessage(t("remotes.reviewInRemote"))
-              noteRemoteChangeSnapshots(current.bookId, refreshed.value)
-            }
-            else setSyncMessage(t("syncResolution.providerUnavailable", { files: result.error.path }))
-          } else setSyncFailure({ at: "drive", snag: result.error })
+          const reconciled = await applyAutomaticReconciliations(inspected.value, resolveDrive)
+          const remaining = reconciled.ok ? reconciled.value : reconciled.error.pending
+          if (!reconciled.ok) setAutomaticFailure({ path: reconciled.error.snapshot.path, reason: reconciled.error.failure })
+          if (remaining.length > 0) {
+            setConflicts(remaining)
+            setSyncMessage(t("remotes.reviewInRemote"))
+            noteRemoteChangeSnapshots(current.bookId, remaining)
+          } else {
+            noteRemoteChangeSnapshots(current.bookId, [])
+            const pending = await driveUnsent(open() ?? current)
+            const result = pending.length > 0 ? await drivePush() : await drivePull()
+            if (result.ok) setSyncMessage(t("remotes.syncDone"))
+            else if (result.error.at === "conflict" || result.error.at === "local-changes") {
+              const refreshed = await inspectDrive()
+              if (refreshed.ok && refreshed.value.length > 0) {
+                setConflicts(refreshed.value)
+                setSyncMessage(t("remotes.reviewInRemote"))
+                noteRemoteChangeSnapshots(current.bookId, refreshed.value)
+              }
+              else setSyncMessage(t("syncResolution.providerUnavailable", { files: result.error.path }))
+            } else setSyncFailure({ at: "drive", snag: result.error })
+          }
         }
       }
     } else if (current.local !== undefined) {
@@ -955,25 +965,29 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
       else {
         const inspected = await inspectLocalResolution()
         if (!inspected.ok) setSyncFailure({ at: "local", trouble: localFailureAsTrouble(inspected.error) })
-        else if (inspected.value.length > 0) {
-          setConflicts(inspected.value)
-          setSyncMessage(t("remotes.reviewInRemote"))
-          noteRemoteChangeSnapshots(current.bookId, inspected.value)
-        }
         else {
-          noteRemoteChangeSnapshots(current.bookId, [])
-          const latest = open() ?? current
-          const changed = await changedOnDisk(latest)
-          if (!changed.ok) setSyncFailure({ at: "local", trouble: changed.error })
-          else if (changed.value.length === 0) {
-            if (await localFolderHasPending(latest)) {
-              const result = await saveToLocalFolder()
-              if (result.ok) setSyncMessage(t("remotes.syncDone"))
-              else setSyncFailure({ at: "local", trouble: result.error })
-            } else {
-              const result = await reloadLocalFolder()
-              if (result.ok) setSyncMessage(t("remotes.syncDone"))
-              else setSyncFailure({ at: "local", trouble: result.error })
+          const reconciled = await applyAutomaticReconciliations(inspected.value, resolveLocalResolution)
+          const remaining = reconciled.ok ? reconciled.value : reconciled.error.pending
+          if (!reconciled.ok) setAutomaticFailure({ path: reconciled.error.snapshot.path, reason: reconciled.error.failure })
+          if (remaining.length > 0) {
+            setConflicts(remaining)
+            setSyncMessage(t("remotes.reviewInRemote"))
+            noteRemoteChangeSnapshots(current.bookId, remaining)
+          } else {
+            noteRemoteChangeSnapshots(current.bookId, [])
+            const latest = open() ?? current
+            const changed = await changedOnDisk(latest)
+            if (!changed.ok) setSyncFailure({ at: "local", trouble: changed.error })
+            else if (changed.value.length === 0) {
+              if (await localFolderHasPending(latest)) {
+                const result = await saveToLocalFolder()
+                if (result.ok) setSyncMessage(t("remotes.syncDone"))
+                else setSyncFailure({ at: "local", trouble: result.error })
+              } else {
+                const result = await reloadLocalFolder()
+                if (result.ok) setSyncMessage(t("remotes.syncDone"))
+                else setSyncFailure({ at: "local", trouble: result.error })
+              }
             }
           }
         }
@@ -989,6 +1003,7 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
     if (current === undefined) return
     setSyncing(true)
     setSyncFailure(undefined)
+    setAutomaticFailure(undefined)
     const inspected = isGitHubRemote(current.remote)
       ? await inspectGitHub()
       : isGoogleDriveRemote(current.remote)
@@ -1109,7 +1124,9 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
               setSelectedConflictPath(undefined)
               moves.goTo(REMOTES)
             }}
+            automaticFailure={automaticFailure()}
             onApplied={() => {
+              setAutomaticFailure(undefined)
               setConflicts(undefined)
               setSelectedConflictPath(undefined)
               noteRemoteChangeSnapshots(current.bookId, [])
@@ -1119,6 +1136,7 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
               noteDriveChecked()
             }}
             onSnapshotsChange={(remaining, nextPath) => {
+              setAutomaticFailure(undefined)
               setConflicts(remaining)
               noteRemoteChangeSnapshots(current.bookId, remaining)
               setSelectedConflictPath(nextPath)

@@ -287,7 +287,7 @@ test("an unreadable destination copy opens the editor and can be corrected", asy
   })
 })
 
-test("a destination-only journal file is discovered, previewed, and taken explicitly", async ({ page }) => {
+test("a known destination-only journal file is automatically validated and adopted", async ({ page }) => {
   let discovered = false
   let treeReads = 0
   let transactionReads = 0
@@ -320,11 +320,7 @@ test("a destination-only journal file is discovered, previewed, and taken explic
   const compare = page.getByRole("button", { name: "Compare and sync" })
   await expect(compare).toBeVisible()
   await compare.click({ force: true })
-  await expect(page.getByRole("heading", { name: "transactions.journal" })).toBeVisible()
-  await expect(page.getByText("Added at destination")).toBeVisible()
-  await page.getByRole("button", { name: "Take destination" }).click()
-  await expect(page.getByText("The journal can be read.")).toBeVisible()
-  await page.getByRole("button", { name: "Confirm and apply" }).click()
+  await expect(page.getByRole("heading", { name: "transactions.journal" })).toHaveCount(0)
   await expect.poll(async () => page.evaluate(() => window.choai.journal.text({ path: "transactions.journal" }))).toMatchObject({
     ok: true,
     value: { text: extra },

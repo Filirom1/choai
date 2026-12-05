@@ -1,6 +1,7 @@
 import { importWithHledger } from "~/core/hledger/client"
 import type { HledgerImportAnswer, Transaction, Trouble } from "~/core/hledger/wire"
 import { declaringCompanion, companionsIn } from "~/core/journal/companions"
+import { latestPathForCsv } from "~/core/journal/hidden"
 import { putFiles, journal } from "~/core/journal/store"
 import { safeDocumentPath } from "~/core/journal/documents"
 import { getOrUndefined, Err, Ok, type Result } from "~/core/lib/monad"
@@ -28,8 +29,7 @@ export const csvPathsIn = (files: Readonly<Record<string, string>>, folder: stri
 const directoryOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/") + 1))
 const basenameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
 
-export const latestPathFor = (csvPath: string): string =>
-  `${directoryOf(csvPath)}.latest.${basenameOf(csvPath)}`
+export const latestPathFor = latestPathForCsv
 
 export const rulesCandidatesFor = (csvPath: string, rulesFolder: string): readonly string[] => {
   const folder = rulesFolder || directoryOf(csvPath).replace(/\/$/, "")

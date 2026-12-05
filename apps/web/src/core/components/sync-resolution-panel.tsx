@@ -25,6 +25,7 @@ export function SyncResolutionPanel<F>(props: {
   readonly renderFailure: (failure: F) => JSX.Element
   readonly isStale: (failure: F) => boolean
   readonly warning?: string
+  readonly automaticFailure?: { readonly path: string; readonly reason: F }
 }): JSX.Element {
   const [session, setSession] = createSignal<ResolutionSession>()
   const [confirming, setConfirming] = createSignal<string>()
@@ -311,6 +312,10 @@ export function SyncResolutionPanel<F>(props: {
         <Show when={props.warning}><p class="mt-1 text-xs text-amber-700 dark:text-amber-300">{props.warning}</p></Show>
       </div>
       <Show when={storageFailed()}><p class="text-sm text-error-foreground" role="alert">{t("syncResolution.storageFailed")}</p></Show>
+      <Show when={props.automaticFailure}>{(issue) => <div class="rounded border border-destructive/40 p-2" role="alert">
+        <p class="mb-1 text-xs font-medium">{issue().path}</p>
+        {props.renderFailure(issue().reason)}
+      </div>}</Show>
       <Show when={session()} fallback={<p class="text-sm">{t("syncResolution.loading")}</p>}>
         {(current) => <>
         <Show when={current().snapshots.length > 1}>

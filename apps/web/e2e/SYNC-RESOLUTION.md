@@ -1,6 +1,6 @@
 # Sync resolution e2e scenarios to run in a working Playwright environment
 
-The current environment has no installed Playwright Chromium executable, so the browser tests could not launch. TypeScript and unit tests pass, but the scenarios below must be run before release.
+The scenarios below are a release checklist and require a working Playwright Chromium executable; they are not evidence of a test run.
 
 Run from `apps/web`:
 
@@ -10,15 +10,22 @@ bun run e2e -- e2e/git.spec.ts
 
 Stub GitHub requests with `page.route`; do not use a real token or repository.
 
+## Shared automatic reconciliation — GitHub, Drive, and local folder
+
+- A known destination-only file is adopted automatically on sync; text writes still pass through the journal store and hledger validation. Unknown files remain export-only and pending.
+- Two sides that only append to the same journal file are combined with destination text first, then local text; the merged journal is kept only if hledger reads it. A remote-only append is accepted when the local copy still equals the shared base.
+- A CSV and its managed `.latest.<name>.csv` checkpoint are accepted from the destination together only when the destination checkpoint contains a valid, strictly later ISO date. CSV is applied before its checkpoint; missing, malformed, equal, or older dates stay in manual review.
+- Any automatic action whose captured destination has moved on, or whose candidate fails hledger, remains pending and is surfaced for review; automatic choices use the same provider revalidation as manual choices.
+
 ## GitHub — compare, confirm, write
 
-- A remote change is captured; opening the comparison does not change local files or the remote SHA.
-- “Keep this copy”, “Take destination”, and a manual result are checked by hledger automatically when the person reviews the change, before the separate confirmation.
+- A remote change is captured; inspecting it does not change local files or the remote SHA.
+- “Keep this copy”, “Take destination”, and a manual result selected during review are checked by hledger before the separate confirmation.
 - When a selected text cannot be read by hledger, its error is shown and the editor opens with that text so it can be corrected; nothing changes until a readable result is confirmed.
 - If the SHA changes after comparison, the write is refused; the UI marks the capture stale and offers a fresh comparison.
 - A local deletion against an unchanged remote file deletes the remote blob only after an explicit choice and confirmation; the captured SHA is used.
 - A remote deletion against an unchanged local file deletes the local file only after an explicit choice and confirmation; the resulting journal must pass hledger.
-- Known binary companions show size/state, never a text diff; choosing either complete version requires confirmation and revalidation.
+- Known binary companions show size/state, never a text diff; a new destination-only known companion may be adopted automatically, while other version conflicts require an explicit choice and revalidation.
 - A remote binary changed after comparison cannot be adopted locally.
 - An unknown remote file is treated as binary, is not imported into hledger files, and is not overwritten/deleted; export downloads the captured bytes, while “decide later” leaves it pending.
 - An interrupted multi-file push reports paths already written and paths remaining; retry does not rewrite completed paths.

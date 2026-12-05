@@ -4,6 +4,11 @@ export const isHledgerLatestPath = (path: string): boolean =>
 export const hledgerLatestPaths = (paths: readonly string[]): readonly string[] =>
   paths.filter(isHledgerLatestPath)
 
+export const latestPathForCsv = (csvPath: string): string => {
+  const slash = csvPath.lastIndexOf("/")
+  return `${csvPath.slice(0, slash + 1)}.latest.${csvPath.slice(slash + 1)}`
+}
+
 export const isHiddenPath = (path: string, managedLatest: readonly string[] = []): boolean => {
   const parts = path.split("/")
   const hidden = parts.some((part) => part.startsWith("."))
