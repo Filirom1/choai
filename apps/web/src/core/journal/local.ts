@@ -180,16 +180,22 @@ export const saveLocalFolder = async (
   files: Readonly<Record<string, string>>,
   written: (folder: LocalFolder) => Promise<void> = async () => undefined,
   companions: readonly { readonly path: string; readonly blob: Blob }[] = [],
+  onlyPaths?: readonly string[],
 ): Promise<Result<LocalFolder, LocalFailure>> => {
-  const paths = changedPaths(folder.base, files)
+  const selected = onlyPaths === undefined ? undefined : new Set(onlyPaths)
+  const paths = changedPaths(folder.base, files).filter((path) => selected === undefined || selected.has(path))
   const latest = managedLatest(files)
-  const visibleCompanions = companions.filter(({ path }) => !isHiddenPath(path, latest))
+  const visibleCompanions = companions.filter(({ path }) => !isHiddenPath(path, latest) && (selected === undefined || selected.has(path)))
   const unsafe = [...Object.keys(folder.base), ...Object.keys(folder.versions ?? {}), ...Object.keys(files), ...companions.map(({ path }) => path)]
     .find((path) => !safeLocalPath(path))
   if (unsafe !== undefined) return Err({ at: "unsafe-path", path: unsafe })
   const allowed = await permitLocalFolder(folder)
   if (!allowed.ok) return allowed
-  return writeCheckedPaths(folder, files, paths, written, visibleCompanions)
+  const checkedPaths = selected === undefined
+    ? [...new Set([...Object.keys(folder.base), ...Object.keys(folder.versions ?? {}), ...Object.keys(files)])]
+      .filter((path) => !isHiddenPath(path, latest))
+    : [...selected]
+  return writeCheckedPaths(folder, files, paths, written, visibleCompanions, checkedPaths)
 }
 
 const checkPaths = async (folder: LocalFolder, paths: readonly string[]): Promise<Result<void, LocalFailure>> => {
@@ -214,13 +220,10 @@ const writeCheckedPaths = async (
   paths: readonly string[],
   written: (folder: LocalFolder) => Promise<void>,
   companions: readonly { readonly path: string; readonly blob: Blob }[],
+  checkedPaths: readonly string[],
 ): Promise<Result<LocalFolder, LocalFailure>> => {
   const latest = managedLatest(files)
-  const checked = await checkPaths(folder, [...new Set([
-    ...Object.keys(folder.base),
-    ...Object.keys(folder.versions ?? {}),
-    ...Object.keys(files),
-  ])].filter((path) => !isHiddenPath(path, latest)))
+  const checked = await checkPaths(folder, checkedPaths.filter((path) => !isHiddenPath(path, latest)))
   if (!checked.ok) return checked
   const saved = await writeCompanions(folder, companions, written)
   return saved.ok ? writePaths(saved.value, files, paths, written) : saved

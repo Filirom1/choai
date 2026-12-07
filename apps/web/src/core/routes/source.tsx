@@ -54,7 +54,9 @@ function Editor(props: { open: OpenJournal }): JSX.Element {
   const [connecting, setConnecting] = createSignal(false)
 
   const attachment = (): OpenJournal["source"]["attachments"][number] | undefined =>
-    props.open.source.attachments.find((file) => file.path === path())
+    props.open.source.files[path()] === undefined
+      ? props.open.source.attachments.find((file) => file.path === path())
+      : undefined
   const isAttachment = (): boolean => attachment() !== undefined
   const syntax = (): ReturnType<typeof syntaxForSource> => syntaxForSource(path())
   const isCsv = (): boolean => path().toLowerCase().endsWith(".csv")

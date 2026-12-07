@@ -10,7 +10,6 @@ import { push as pushGitHub, type Snag as GitHubSnag } from "~/core/github/sync"
 import { push as pushDrive, type Snag as DriveFailure } from "~/core/google-drive/index"
 import { isGoogleDriveRemote, isGitHubRemote } from "~/core/journal/remote"
 import { journal, saveToLocalFolder, type LocalTrouble } from "~/core/journal/store"
-import { changedPaths } from "~/core/journal/local"
 import { isHiddenPath } from "~/core/journal/hidden"
 import { differsFrom } from "~/core/journal/unsaved-text"
 import { REMOTES } from "~/core/address/address"
@@ -30,7 +29,7 @@ export function BackupButton(props: { readonly onSaved?: () => void; readonly sa
     const open = getOrUndefined(journal())
     if (open?.remote !== undefined || open?.local === undefined) return true
     const edited = Object.entries(open.source.files).some(([path, text]) => !isHiddenPath(path) && differsFrom(path, text))
-    return !edited && changedPaths(open.local.base, open.source.files).length > 0
+    return !edited
   }
 
   const save = async (): Promise<void> => {

@@ -1,16 +1,21 @@
-import { For, Show, createEffect, createMemo, createSignal, type JSX } from "solid-js"
+import { For, Index, Show, createEffect, createMemo, createSignal, type JSX } from "solid-js"
 
+import { EntryForm } from "~/core/compose/EntryForm"
+import { EntryText } from "~/core/compose/EntryText"
+import { emptyDraft, todayISO, type Draft } from "~/core/compose/draft"
+import { applySurfaceEdit, asText, canBeForm, toForm, toText, writtenOf, type Surface } from "~/core/compose/surface"
 import { Button } from "~/core/components/ui/button"
+import { ImportIcon } from "~/core/lib/ui/icons"
 import { TroubleNote } from "~/core/components/trouble-note"
 import { dock } from "~/core/dock"
-import { journal, transactionFileFor } from "~/core/journal/store"
-import { bookSettings } from "~/core/journal/book-settings"
+import { declaredCommodity, journal } from "~/core/journal/store"
+import { bookSettings, documents } from "~/core/journal/book-settings"
 import { addressOfSourceFile } from "~/core/address/address"
 import { useMoves } from "~/core/address/moves"
 import { getOrUndefined } from "~/core/lib/monad"
 import { readText } from "~/core/lib/text"
 import { t } from "~/core/i18n"
-import { propose } from "~/core/journal/proposals"
+import { apply, drop, propose, SURE } from "~/core/journal/proposals"
 import { differsFrom, unsavedText } from "~/core/journal/unsaved-text"
 import {
   csvPathsIn,
@@ -22,22 +27,17 @@ import {
   type ImportPreview,
 } from "~/core/statement/hledger-import"
 import { selectedCsv, selectCsv } from "~/core/statement/import-selection"
-import { SURE } from "~/core/journal/proposals"
 import type { Trouble } from "~/core/hledger/wire"
 
 export function CsvImportPanel(): JSX.Element {
   const moves = useMoves()
   const [rulesPath, setRulesPath] = createSignal<string | undefined>(undefined)
   const [preview, setPreview] = createSignal<ImportPreview | undefined>(undefined)
+  const [selectedRows, setSelectedRows] = createSignal<ReadonlySet<number>>(new Set())
   const [trouble, setTrouble] = createSignal<Trouble | undefined>(undefined)
   const [working, setWorking] = createSignal(false)
-  const [tab, setTab] = createSignal<"transactions" | "journal">("transactions")
-  const [catchup, setCatchup] = createSignal(false)
+  const [said, setSaid] = createSignal<string | undefined>(undefined)
   const open = () => getOrUndefined(journal())
-  const transactionDestination = () => {
-    const current = open()
-    return current === undefined ? "" : transactionFileFor(current.source)
-  }
   const settings = () => {
     const result = bookSettings()
     return result.ok ? result.value.imports : { csvFolder: "", rulesFolder: "" }
@@ -62,7 +62,6 @@ export function CsvImportPanel(): JSX.Element {
     const path = csvPath()
     setPreview(undefined)
     setTrouble(undefined)
-    setCatchup(false)
     setRulesPath(path === undefined || open() === undefined ? undefined : rulesPathFor(path, files(), settings().rulesFolder))
   })
 
@@ -75,6 +74,7 @@ export function CsvImportPanel(): JSX.Element {
       setTrouble({ kind: "read-failed", detail: saved.error.kind === "already-exists" ? `${path} already exists` : saved.error.path ?? saved.error.kind })
       return
     }
+    setSaid(undefined)
     selectCsv(path)
   }
 
@@ -89,6 +89,7 @@ export function CsvImportPanel(): JSX.Element {
     }
     setRulesPath(path)
     setPreview(undefined)
+    setSaid(undefined)
   }
 
   const createRules = async (): Promise<void> => {
@@ -113,32 +114,77 @@ export function CsvImportPanel(): JSX.Element {
     if (csv === undefined || rules === undefined) return
     setWorking(true)
     setTrouble(undefined)
+    setSaid(undefined)
     setPreview(undefined)
     const result = await readCsvWithRules(csv, rules, unsavedRules())
     setWorking(false)
     if (!result.ok) setTrouble(result.error)
-    else setPreview(result.value)
+    else {
+      setPreview(result.value)
+      setSelectedRows(new Set(result.value.transactions.map((_, index) => index)))
+    }
   }
 
-  const offer = async (): Promise<void> => {
+  const editTransactionText = (at: number, text: string): void => {
+    setPreview((before) => before === undefined ? undefined : {
+      ...before,
+      transactions: before.transactions.map((transaction, index) => index === at ? { ...transaction, text } : transaction),
+    })
+  }
+  const selectedTransactions = (): ImportPreview["transactions"] =>
+    preview()?.transactions.filter((_, index) => selectedRows().has(index)) ?? []
+  const selectedCount = (): number => selectedTransactions().length
+  const selectAllRows = (): void => {
+    setSelectedRows(new Set(preview()?.transactions.map((_, index) => index) ?? []))
+  }
+  const clearSelectedRows = (): void => {
+    setSelectedRows(new Set<number>())
+  }
+  const selectRow = (index: number, checked: boolean): void => {
+    setSelectedRows((before) => {
+      const next = new Set(before)
+      if (checked) next.add(index)
+      else next.delete(index)
+      return next
+    })
+  }
+
+  const importSelected = async (): Promise<void> => {
     const made = preview()
     if (made === undefined || rulesAreUnsaved()) return
+    const chosen = selectedTransactions()
     setWorking(true)
-    const result = await propose([{
+    setTrouble(undefined)
+    const offered = await propose([{
       is: "hledger-import",
       csvPath: made.csvPath,
       rulesPath: made.rulesPath,
       checkpointPath: made.checkpointPath,
       checkpointText: made.checkpoint,
-      transactionCount: catchup() ? 0 : made.transactions.length,
-      ...(catchup() ? { catchupCount: made.transactions.length } : {}),
-      text: catchup() ? "" : made.transactions.map(({ text }) => text).join(""),
+      transactionCount: chosen.length,
+      text: chosen.map(({ text }) => text).join(""),
       confidence: SURE,
       why: t("csvImport.origin", { csv: made.csvPath, rules: made.rulesPath }),
     }])
+    if (!offered.ok) {
+      setWorking(false)
+      setTrouble({ kind: "unreachable", detail: offered.error.at })
+      return
+    }
+    const applied = await apply(offered.value.id)
     setWorking(false)
-    if (!result.ok) setTrouble({ kind: "unreachable", detail: result.error.at })
-    else dock.show("reviewing")
+    if (!applied.ok) {
+      drop(offered.value.id)
+      setTrouble({ kind: "unreachable", detail: applied.error.at })
+      return
+    }
+    setSaid(t(chosen.length === made.transactions.length ? "csvImport.done" : "csvImport.doneWithSkips", {
+      imported: chosen.length,
+      skipped: made.transactions.length - chosen.length,
+      count: chosen.length,
+    }))
+    setPreview(undefined)
+    setSelectedRows(new Set<number>())
   }
 
   return (
@@ -166,7 +212,10 @@ export function CsvImportPanel(): JSX.Element {
       <Show when={csvPaths().length > 0}>
         <label class="flex flex-col gap-1 text-xs">
           {t("csvImport.csvFile")}
-          <select class="h-8 rounded-md border border-input bg-background px-2" value={csvPath() ?? ""} onChange={(event) => selectCsv(event.currentTarget.value || undefined)}>
+          <select class="h-8 rounded-md border border-input bg-background px-2" value={csvPath() ?? ""} onChange={(event) => {
+            setSaid(undefined)
+            selectCsv(event.currentTarget.value || undefined)
+          }}>
             <option value="">{t("csvImport.chooseExisting")}</option>
             <For each={csvPaths()}>{(path) => <option value={path}>{path}</option>}</For>
           </select>
@@ -174,7 +223,6 @@ export function CsvImportPanel(): JSX.Element {
       </Show>
       <Show when={csvPath()}>
         {(path) => <>
-          <p class="break-all font-mono text-xs">{path()}</p>
           <Show when={selectedRules()} fallback={
             <div class="flex flex-col gap-2 rounded-md border border-border p-2">
               <p class="text-xs">{t("csvImport.noRules", { csv: path() })}</p>
@@ -187,11 +235,11 @@ export function CsvImportPanel(): JSX.Element {
                 <select class="h-8 rounded-md border border-input bg-background px-2" value={rules()} onChange={(event) => {
                   setRulesPath(event.currentTarget.value || undefined)
                   setPreview(undefined)
+                  setSaid(undefined)
                 }}>
                   <For each={rulesPaths()}>{(path) => <option value={path}>{path}</option>}</For>
                 </select>
               </label>
-              <p class="text-xs text-muted-foreground">{t("csvImport.destination", { path: transactionDestination() })}</p>
               <div class="flex flex-wrap gap-2">
                 <Button size="sm" disabled={working()} onClick={() => void test()}>{working() ? t("csvImport.testing") : t("csvImport.test")}</Button>
                 <Button size="sm" variant="outline" onClick={() => {
@@ -203,46 +251,125 @@ export function CsvImportPanel(): JSX.Element {
           </Show>
         </>}
       </Show>
+      <Show when={said()}>{(message) => <p role="status" class="text-sm text-green-700 dark:text-green-400">{message()}</p>}</Show>
       <Show when={trouble()}>{(cause) => <TroubleNote trouble={cause()} />}</Show>
       <Show when={preview()}>
         {(result) => <>
-          <p class="rounded-md border border-border p-2 text-xs">{result().previousCheckpoint === undefined
-            ? t("csvImport.noCheckpoint", { count: result().transactions.length })
-            : t("csvImport.checkpoint", { path: result().checkpointPath, state: result().previousCheckpoint?.trim() ?? "" })}</p>
-          <label class="flex items-start gap-2 text-xs">
-            <input type="checkbox" checked={catchup()} onChange={(event) => setCatchup(event.currentTarget.checked)} />
-            <span>{t("csvImport.catchup", { count: result().transactions.length })}</span>
-          </label>
-          <p class="text-xs text-muted-foreground">{t("csvImport.syncNote")}</p>
-          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-            <p class="text-xs">{t("csvImport.summary", { count: catchup() ? 0 : result().transactions.length, csv: result().csvPath, rules: result().rulesPath })}</p>
-            <div class="inline-flex rounded-md border border-input p-0.5 text-xs">
-              <button class="rounded px-2 py-1" classList={{ "bg-accent font-medium": tab() === "transactions" }} onClick={() => setTab("transactions")}>{t("csvImport.transactions")}</button>
-              <button class="rounded px-2 py-1" classList={{ "bg-accent font-medium": tab() === "journal" }} onClick={() => setTab("journal")}>{t("csvImport.generatedJournal")}</button>
-            </div>
-          </div>
-          <Show when={result().transactions.length === 0 || catchup()}>
-            <p class="text-xs text-muted-foreground">{catchup() ? t("csvImport.willCatchup", { count: result().transactions.length }) : t("csvImport.empty")}</p>
+          <Show when={result().transactions.length === 0}>
+            <p class="text-xs text-muted-foreground">{t("csvImport.empty")}</p>
           </Show>
-          <Show when={tab() === "transactions" && !catchup()}>
-            <For each={result().transactions}>{({ transaction, text }) => (
-              <details class="rounded-md border border-border p-2">
-                <summary class="cursor-pointer text-xs">{transaction.tdate} · {transaction.tdescription}</summary>
-                <pre class="mt-2 overflow-x-auto whitespace-pre font-mono text-xs">{text}</pre>
-              </details>
-            )}</For>
-          </Show>
-          <Show when={tab() === "journal" && !catchup()}>
-            <pre class="overflow-x-auto rounded-md bg-muted p-2 whitespace-pre font-mono text-xs">{result().transactions.map((one) => one.text).join("")}</pre>
+          <Show when={result().transactions.length > 0}>
+            <fieldset disabled={working()} class="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+              <p class="text-xs text-muted-foreground">{t("csvImport.uncheckedAreSkipped")}</p>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span>{t("csvImport.selection", { selected: selectedCount(), total: result().transactions.length })}</span>
+                <div class="flex gap-2">
+                  <Button size="sm" variant="ghost" onClick={selectAllRows}>{t("csvImport.selectAll")}</Button>
+                  <Button size="sm" variant="ghost" onClick={clearSelectedRows}>{t("csvImport.selectNone")}</Button>
+                </div>
+              </div>
+              <Index each={result().transactions}>{(transaction, index) => (
+                <CsvTransaction
+                  date={transaction().transaction.tdate}
+                  description={transaction().transaction.tdescription}
+                  number={index + 1}
+                  selected={selectedRows().has(index)}
+                  text={transaction().text}
+                  onChange={(text) => editTransactionText(index, text)}
+                  onSelect={(checked) => selectRow(index, checked)}
+                />
+              )}</Index>
+            </fieldset>
           </Show>
           <Show when={rulesAreUnsaved()}>
             <p class="text-xs text-amber-600">{t("csvImport.saveRulesFirst")}</p>
           </Show>
-          <Button disabled={working() || rulesAreUnsaved() || (result().transactions.length === 0 && result().checkpoint === (result().previousCheckpoint ?? ""))} onClick={() => void offer()}>
-            {catchup() ? t("csvImport.proposeCatchup") : t("csvImport.propose", { count: result().transactions.length })}
+          <Button
+            disabled={working() || rulesAreUnsaved() || (selectedCount() === 0 && result().checkpoint === (result().previousCheckpoint ?? ""))}
+            onClick={() => void importSelected()}
+          >
+            <ImportIcon class="h-4 w-4" />
+            {working()
+              ? t("csvImport.importing")
+              : selectedCount() === 0
+                ? result().transactions.length === 0
+                  ? t("csvImport.continue")
+                  : t("csvImport.skip", { count: result().transactions.length })
+                : t("csvImport.import", { count: selectedCount() })}
           </Button>
         </>}
       </Show>
     </div>
+  )
+}
+
+function CsvTransaction(props: {
+  date: string
+  description: string
+  number: number
+  selected: boolean
+  text: string
+  onChange: (text: string) => void
+  onSelect: (checked: boolean) => void
+}): JSX.Element {
+  const [expanded, setExpanded] = createSignal(false)
+  return (
+    <div class="flex items-start gap-2 rounded-md border border-border p-2">
+      <input
+        type="checkbox"
+        class="mt-1"
+        aria-label={t("csvImport.selectEntry", {
+          number: props.number,
+          date: props.date,
+          description: props.description,
+        })}
+        checked={props.selected}
+        onChange={(event) => props.onSelect(event.currentTarget.checked)}
+      />
+      <details class="min-w-0 flex-1" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary class="cursor-pointer text-xs">{props.date} · {props.description}</summary>
+        <Show when={expanded()}>
+          <CsvEntryEditor text={props.text} onChange={props.onChange} />
+        </Show>
+      </details>
+    </div>
+  )
+}
+
+function CsvEntryEditor(props: { text: string; onChange: (text: string) => void }): JSX.Element {
+  const commodity = declaredCommodity
+  const [surface, setSurface] = createSignal<Surface>(toForm(asText(props.text), commodity()))
+  const text = (): string => writtenOf(surface(), commodity())
+  const draft = (): Draft => {
+    const shown = surface()
+    return shown.shows === "form" ? shown.draft : emptyDraft(todayISO())
+  }
+  const update = (shown: Surface): void => {
+    setSurface(shown)
+    props.onChange(writtenOf(shown, commodity()))
+  }
+
+  return (
+    <Show
+      when={surface().shows === "form"}
+      fallback={
+        <EntryText
+          text={text()}
+          onText={(value) => update(asText(value))}
+          onForm={() => update(toForm(surface(), commodity()))}
+          keptAsText={!canBeForm(text(), commodity())}
+        />
+      }
+    >
+      <EntryForm
+        draft={draft}
+        onEdit={(edit) => update(applySurfaceEdit(surface(), edit))}
+        hiddenEntryTags={[documents().tag]}
+      >
+        <Button variant="ghost" size="sm" class="self-start px-1" onClick={() => update(toText(surface(), commodity()))}>
+          {t("compose.asText")}
+        </Button>
+      </EntryForm>
+    </Show>
   )
 }

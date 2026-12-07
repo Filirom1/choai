@@ -466,6 +466,81 @@ test("local resolution refuses lost permission and a destination changed after r
   expect(localWrites).toEqual([])
 })
 
+test("local comparison keeps declared text companions textual", async () => {
+  const settings = "{}\n"
+  const csv = "date,description,amount\n2025-01-01,Coffee,-2\n"
+  const main = "; choai-file: choai-settings.jsonl\n; choai-file: import/staging/00022882101.csv\n"
+  const files = {
+    "main.journal": main,
+    "choai-settings.jsonl": settings,
+    "import/staging/00022882101.csv": csv,
+  }
+  open = {
+    ...open,
+    source: { ...open.source, files },
+    local: { ...open.local, base: files },
+  }
+  disk = Object.entries(files).map(([path, text]) => file(path, text))
+
+  expect(await localResolution.inspectLocalResolution()).toEqual({ ok: true, value: [] })
+})
+
+test("inspecting one local change reads only the selected file", async () => {
+  const path = "import/staging/00022882101.csv"
+  const base = "base csv\n"
+  const local = "local csv\n"
+  open = {
+    ...open,
+    source: {
+      ...open.source,
+      files: { "main.journal": `; choai-file: ${path}\n`, [path]: local },
+    },
+    local: { ...open.local, base: { "main.journal": `; choai-file: ${path}\n`, [path]: base } },
+  }
+  disk = [file(path, "disk csv\n"), file("unrelated.journal", "unrelated\n")]
+
+  const inspected = await localResolution.inspectLocalResolution(path)
+
+  expect(diskReads).toBe(0)
+  expect(inspected).toMatchObject({
+    ok: true,
+    value: [{ path, role: "companion", state: "changed-both" }],
+  })
+  const snapshot = inspected.ok ? inspected.value[0] : undefined
+  expect(snapshot).toBeDefined()
+  if (snapshot !== undefined) {
+    expect(await localResolution.resolveLocalResolution(snapshot, { take: "local" })).toEqual({ ok: true, value: undefined })
+    expect(localWrites).toContain(path)
+  }
+})
+
+test("taking a declared text companion updates the local text file", async () => {
+  const path = "import/staging/00022882101.csv"
+  const localText = "local csv\n"
+  const destinationText = "destination csv\n"
+  const destinationFile = file(path, destinationText).file
+  const snapshot = captureFile({
+    bookId: "book-1",
+    path,
+    role: "companion",
+    base: { content: { kind: "text", text: localText } },
+    local: { content: { kind: "text", text: localText } },
+    destination: { content: { kind: "text", text: destinationText }, identity: await localIdentity(destinationFile) },
+    cause: "diverged",
+    capturedAt: 1,
+  })
+  open = {
+    ...open,
+    source: { ...open.source, files: { ...open.source.files, [path]: localText } },
+    local: { ...open.local, base: { ...open.local.base, [path]: localText } },
+  }
+  disk = [file("main.journal", "destination\n"), file(path, destinationText)]
+
+  expect(await localResolution.resolveLocalResolution(snapshot, { take: "destination" })).toEqual({ ok: true, value: undefined })
+  expect(fileRewrites).toContainEqual({ path, text: destinationText })
+  expect(githubReplacements).toEqual([])
+})
+
 test("local comparison tracks Markdown documentation as text", async () => {
   const original = "Notes du dossier\n"
   const readme = file("historique/README.md", "Modifié ailleurs\n")
@@ -676,6 +751,43 @@ test("Drive rename uploads and verifies the new attachment before trashing the o
     bookId: "book-1",
     path: "new.pdf",
     fromPath: "old.pdf",
+  }])
+})
+
+test("a Drive file can be sent alone while other text changes remain pending", async () => {
+  const main = driveFixture({ id: "main", name: "main.journal" })
+  const reel = driveFixture({ id: "reel", name: "reel.journal" })
+  const accounts = driveFixture({ id: "accounts", name: "accounts.journal" })
+  driveFile = reel
+  driveFiles = [main, reel, accounts]
+  driveVerificationText = "sent reel\n"
+  driveAgreementReadsEnabled = true
+  driveAgreementsByPath = {
+    "main.journal": driveAgreementFor(main, "main\n"),
+    "reel.journal": driveAgreementFor(reel, "old reel\n"),
+    "accounts.journal": driveAgreementFor(accounts, "old accounts\n"),
+  }
+  open = {
+    ...open,
+    remote: driveRemote,
+    local: undefined,
+    source: {
+      ...open.source,
+      files: {
+        "main.journal": "main\n",
+        "reel.journal": "sent reel\n",
+        "accounts.journal": "new accounts\n",
+      },
+    },
+  }
+
+  expect(await driveResolution.push("reel.journal")).toEqual({ ok: true, value: { did: "pushed", files: 1 } })
+  expect(driveUpdates).toEqual(["sent reel\n"])
+  expect(await driveResolution.unsent(open)).toEqual([{
+    path: "accounts.journal",
+    before: "old accounts\n",
+    after: "new accounts\n",
+    isNew: false,
   }])
 })
 

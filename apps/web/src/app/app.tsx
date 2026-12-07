@@ -27,7 +27,6 @@ import { exportBinaryResolution as exportGitHub, inspect as inspectGitHub, pull 
 import type { FileSnapshot } from "~/core/sync/conflict"
 import { applyAutomaticReconciliations } from "~/core/sync/reconciliation"
 import { forgetResolution, resolutionsFor } from "~/core/sync/kept"
-import { remoteReviewRequest } from "~/core/sync/review-request"
 import {
   noteRemoteChangePaths,
   noteRemoteChangeSnapshots,
@@ -54,7 +53,7 @@ import { ComposePanel } from "~/core/compose/ComposePanel"
 import { EntryEditor } from "~/core/compose/EntryEditor"
 import { editing, stopEditingEntry } from "~/core/compose/editing"
 import { LAYER_OF, dock, dockedAs, seatDock, type InTheDock } from "~/core/dock"
-import { JOURNAL, REMOTES, appPath, atTheList, atTheWork, dockedIn, readFragment, showsTheWork, withLayer } from "~/core/address/address"
+import { JOURNAL, REMOTES, appPath, atTheList, atTheWork, dockedIn, pageOf, readFragment, showsTheWork, withLayer } from "~/core/address/address"
 import { useMoves } from "~/core/address/moves"
 import { addressOf, lookingAt } from "~/core/components/git/looking"
 import { narrow, overHalf, viewportWidth } from "~/core/lib/narrow"
@@ -787,16 +786,17 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
   const [automaticFailure, setAutomaticFailure] = createSignal<{ readonly path: string; readonly reason: SyncResolutionFailure }>()
   const [conflicts, setConflicts] = createSignal<readonly FileSnapshot[] | undefined>()
   const [selectedConflictPath, setSelectedConflictPath] = createSignal<string | undefined>()
+  const [inspectedAddress, setInspectedAddress] = createSignal<string | undefined>()
   const onRemotePage = (): boolean => appPath(location.pathname) === REMOTES
   const selectedPath = (): string | undefined => {
     if (!onRemotePage()) return undefined
-    const addressSelection = lookingAt(location.hash)
+    const addressSelection = lookingAt(pageOf(location.hash))
     return addressSelection.at === "remote-change" || addressSelection.at === "change"
       ? addressSelection.path
       : selectedConflictPath()
   }
   createEffect(on(() => `${location.pathname}${location.hash}`, () => {
-    const addressSelection = onRemotePage() ? lookingAt(location.hash) : undefined
+    const addressSelection = onRemotePage() ? lookingAt(pageOf(location.hash)) : undefined
     setSelectedConflictPath(
       addressSelection?.at === "remote-change" || addressSelection?.at === "change"
         ? addressSelection.path
@@ -804,7 +804,7 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
     )
   }))
   const reviewingRemoteChange = (): boolean =>
-    onRemotePage() && lookingAt(location.hash).at === "remote-change"
+    onRemotePage() && lookingAt(pageOf(location.hash)).at === "remote-change"
   const [savedResolutions] = createResource(
     () => {
       const current = open()
@@ -893,6 +893,10 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
       return undefined
     },
   )
+  const openFirstConflict = (snapshots: readonly FileSnapshot[]): void => {
+    const first = snapshots[0]
+    if (first !== undefined) moves.goTo(addressOf({ at: "remote-change", path: first.path }))
+  }
   const syncLatest = async (): Promise<void> => {
     const current = open()
     if (current === undefined) return
@@ -910,8 +914,8 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
         if (!reconciled.ok) setAutomaticFailure({ path: reconciled.error.snapshot.path, reason: reconciled.error.failure })
         if (remaining.length > 0) {
           setConflicts(remaining)
-          setSyncMessage(t("remotes.reviewInRemote"))
           noteRemoteChangeSnapshots(current.bookId, remaining)
+          openFirstConflict(remaining)
         } else {
           noteRemoteChangeSnapshots(current.bookId, [])
           const pending = await githubUnsent(open() ?? current)
@@ -919,8 +923,8 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
           if (result.ok) setSyncMessage(t("remotes.syncDone"))
           else if (result.error.at === "diverged" && result.error.snapshot !== undefined) {
             setConflicts([result.error.snapshot])
-            setSyncMessage(t("remotes.reviewInRemote"))
             noteRemoteChangeSnapshots(current.bookId, [result.error.snapshot])
+            openFirstConflict([result.error.snapshot])
           }
           else setSyncFailure({ at: "github", snag: result.error })
         }
@@ -940,8 +944,8 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
           if (!reconciled.ok) setAutomaticFailure({ path: reconciled.error.snapshot.path, reason: reconciled.error.failure })
           if (remaining.length > 0) {
             setConflicts(remaining)
-            setSyncMessage(t("remotes.reviewInRemote"))
             noteRemoteChangeSnapshots(current.bookId, remaining)
+            openFirstConflict(remaining)
           } else {
             noteRemoteChangeSnapshots(current.bookId, [])
             const pending = await driveUnsent(open() ?? current)
@@ -951,8 +955,8 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
               const refreshed = await inspectDrive()
               if (refreshed.ok && refreshed.value.length > 0) {
                 setConflicts(refreshed.value)
-                setSyncMessage(t("remotes.reviewInRemote"))
                 noteRemoteChangeSnapshots(current.bookId, refreshed.value)
+                openFirstConflict(refreshed.value)
               }
               else setSyncMessage(t("syncResolution.providerUnavailable", { files: result.error.path }))
             } else setSyncFailure({ at: "drive", snag: result.error })
@@ -971,8 +975,8 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
           if (!reconciled.ok) setAutomaticFailure({ path: reconciled.error.snapshot.path, reason: reconciled.error.failure })
           if (remaining.length > 0) {
             setConflicts(remaining)
-            setSyncMessage(t("remotes.reviewInRemote"))
             noteRemoteChangeSnapshots(current.bookId, remaining)
+            openFirstConflict(remaining)
           } else {
             noteRemoteChangeSnapshots(current.bookId, [])
             const latest = open() ?? current
@@ -998,9 +1002,10 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
     noteDriveChecked()
     setSyncing(false)
   }
-  const refreshComparison = async (): Promise<void> => {
+  const refreshComparison = async (onlyPath?: string): Promise<void> => {
     const current = open()
     if (current === undefined) return
+    const scopedLocal = onlyPath !== undefined && current.remote === undefined && current.local !== undefined
     setSyncing(true)
     setSyncFailure(undefined)
     setAutomaticFailure(undefined)
@@ -1008,7 +1013,7 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
       ? await inspectGitHub()
       : isGoogleDriveRemote(current.remote)
         ? await inspectDrive()
-        : current.local !== undefined ? await inspectLocalResolution() : undefined
+        : current.local !== undefined ? await inspectLocalResolution(scopedLocal ? onlyPath : undefined) : undefined
     if (inspected === undefined) setConflicts(undefined)
     else if (!inspected.ok) {
       if (isGitHubRemote(current.remote)) setSyncFailure({ at: "github", snag: inspected.error as GitHubSnag })
@@ -1017,41 +1022,48 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
         noteRemoteChangesUnavailable(current.bookId)
       }
       else setSyncFailure({ at: "local", trouble: localFailureAsTrouble(inspected.error as LocalResolutionFailure) })
+      if (onlyPath !== undefined) moves.goTo(REMOTES)
     } else if (inspected.value.length > 0) {
       setConflicts(inspected.value)
-      noteRemoteChangeSnapshots(current.bookId, inspected.value)
+      if (!scopedLocal) noteRemoteChangeSnapshots(current.bookId, inspected.value)
     }
     else {
       const saved = await resolutionsFor(current.bookId)
       const forgotten = saved.ok ? await Promise.all(saved.value.map((session) => forgetResolution(session.id))) : []
       setConflicts(undefined)
-      noteRemoteChangeSnapshots(current.bookId, [])
+      if (!scopedLocal) noteRemoteChangeSnapshots(current.bookId, [])
       setSyncMessage(saved.ok && forgotten.every((result) => result.ok)
         ? t("syncResolution.noConflicts")
         : t("syncResolution.storageFailed"))
+      if (onlyPath !== undefined) moves.goTo(REMOTES)
     }
     noteDriveChecked()
     setSyncing(false)
   }
-  createEffect(on(remoteReviewRequest, (request) => {
-    if (request === undefined) return
-    setSyncMessage(undefined)
-    setSelectedConflictPath(request.path)
-    const current = open()
-    const cached = remoteChangesNow()
-    if (
-      current !== undefined &&
-      cached?.bookId === current.bookId &&
-      cached.at === "ready" &&
-      cached.snapshots !== undefined
-    ) {
-      setSyncFailure(undefined)
-      setConflicts(cached.snapshots)
-      return
-    }
-    if (syncing()) return
-    void refreshComparison()
-  }))
+  createEffect(on(
+    () => [`${location.pathname}${pageOf(location.hash)}`, syncing()] as const,
+    ([address, busy]) => {
+      const selection = onRemotePage() ? lookingAt(pageOf(location.hash)) : undefined
+      if (selection?.at !== "remote-change") {
+        setInspectedAddress(undefined)
+        return
+      }
+      if (busy || inspectedAddress() === address) return
+      setInspectedAddress(address)
+      setSyncMessage(undefined)
+      setSelectedConflictPath(selection.path)
+      const current = open()
+      const cached = remoteChangesNow()
+      const cachedSnapshot = current !== undefined && cached?.bookId === current.bookId &&
+        cached.at === "ready" && cached.snapshots?.some(({ path }) => path === selection.path) === true
+      if (cachedSnapshot && cached?.at === "ready" && cached.snapshots !== undefined) {
+        setSyncFailure(undefined)
+        setConflicts(cached.snapshots)
+        return
+      }
+      void refreshComparison(selection.path)
+    },
+  ))
   const [hasUnsentFile, { refetch }] = createResource(
     () => {
       const current = open()
@@ -1070,8 +1082,13 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
       return localFolderHasPending(current)
     },
   )
-  const show = (): boolean =>
-    (open()?.remote !== undefined || open()?.local !== undefined) && hasUnsentFile() === true
+  const show = (): boolean => {
+    const current = open()
+    const localChangeDetail = onRemotePage() && current?.remote === undefined && current?.local !== undefined &&
+      lookingAt(pageOf(location.hash)).at === "local-change"
+    const hasBackupDestination = current?.remote !== undefined || (!onRemotePage() && current?.local !== undefined)
+    return !localChangeDetail && hasBackupDestination && hasUnsentFile() === true
+  }
   const openRemoteReview = (): void => moves.goTo(REMOTES)
   const selectedConflict = (): FileSnapshot | undefined =>
     conflicts()?.find(({ path }) => path === selectedPath())
@@ -1142,7 +1159,7 @@ function BackupNotice(props: { readonly saveRequest: Accessor<number>; readonly 
               setSelectedConflictPath(nextPath)
               moves.goTo(nextPath === undefined ? REMOTES : addressOf({ at: "remote-change", path: nextPath }))
             }}
-            onRefresh={() => void refreshComparison()}
+            onRefresh={() => void refreshComparison(snapshot().path)}
             resolveFile={(snapshot, choice) => isGitHubRemote(current.remote)
               ? resolveGitHub(snapshot, choice)
               : isGoogleDriveRemote(current.remote)

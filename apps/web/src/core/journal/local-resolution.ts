@@ -42,9 +42,9 @@ const captureDiskFile = async (
 ): Promise<Result<FileSnapshot, LocalResolutionFailure>> => {
   try {
     const disk = fileAt(diskFiles, path)
-    const binary = role !== "accounting"
-    const localBlob = binary ? await attachmentOf(open.bookId, path) : undefined
     const localText = open.source.files[path]
+    const binary = localText === undefined && !textFile(path) && role !== "accounting"
+    const localBlob = binary ? await attachmentOf(open.bookId, path) : undefined
     const local: CapturedVersion = binary
       ? localBlob === undefined ? {} : { content: { kind: "binary", size: localBlob.size, fingerprint: await digest(localBlob) } }
       : localText === undefined ? {} : { content: { kind: "text", text: localText } }
@@ -76,7 +76,7 @@ const captureDiskFile = async (
   }
 }
 
-const diskFilesFor = async (open: OpenJournal): Promise<Result<readonly LocalDiskFile[], LocalFailure>> => {
+const diskFilesFor = async (open: OpenJournal, onlyPath?: string): Promise<Result<readonly LocalDiskFile[], LocalFailure>> => {
   if (open.local === undefined) return Err({ at: "not-linked" })
   const permissionHandle = open.local.handle as FileSystemDirectoryHandle & {
     readonly queryPermission?: (options: { readonly mode: "read" }) => Promise<PermissionState>
@@ -85,7 +85,11 @@ const diskFilesFor = async (open: OpenJournal): Promise<Result<readonly LocalDis
     if (permissionHandle.queryPermission !== undefined && await permissionHandle.queryPermission({ mode: "read" }) !== "granted") {
       return Err({ at: "permission" })
     }
-    return Ok(await localFilesBelow(open.local.handle))
+    if (onlyPath === undefined) return Ok(await localFilesBelow(open.local.handle))
+    const one = await readLocalFile(open.local.handle, onlyPath)
+    return one.ok
+      ? Ok(one.value === undefined ? [] : [{ path: onlyPath, file: one.value }])
+      : one
   } catch (cause) {
     return Err({ at: "filesystem", cause })
   }
@@ -111,22 +115,24 @@ const pending = (snapshot: FileSnapshot): boolean => ![
   "deleted-both",
 ].includes(snapshot.state)
 
-export const inspectLocalResolution = async (): Promise<Result<readonly FileSnapshot[], LocalResolutionFailure>> => {
+export const inspectLocalResolution = async (onlyPath?: string): Promise<Result<readonly FileSnapshot[], LocalResolutionFailure>> => {
   const open = getOrUndefined(journal())
   if (open === undefined || open.local === undefined) return Err({ at: "local", failure: { at: "not-linked" } })
-  const disk = await diskFilesFor(open)
+  const disk = await diskFilesFor(open, onlyPath)
   if (!disk.ok) return Err({ at: "local", failure: disk.error })
   const paths = accountingAndCompanionPaths(open)
   const managedLatest = [
     ...[...paths.companions].filter(isHledgerLatestPath),
     ...hledgerLatestPaths([...Object.keys(open.source.files), ...disk.value.map(({ path }) => path)]),
   ]
-  const all = [...new Set([
+  const allPaths = [...new Set([
     ...Object.keys(open.source.files),
     ...open.source.attachments.map(({ path }) => path),
     ...Object.keys(open.local.base),
     ...disk.value.map(({ path }) => path),
+    ...(onlyPath === undefined ? [] : [onlyPath]),
   ])].filter((path) => !isHiddenPath(path, managedLatest))
+  const all = onlyPath === undefined ? allPaths : allPaths.filter((path) => path === onlyPath)
   const snapshots = await Promise.all(all.map(async (path) => {
     const role = paths.companions.has(path) && !isHledgerLatestPath(path)
       ? "companion" as const
@@ -215,7 +221,10 @@ export const resolveLocalResolution = async (
   const current = await recapture(open, snapshot.path, snapshot.role ?? "unknown")
   if (!current.ok) return current
   if (!sameVersions(snapshot, current.value)) return Err({ at: "stale", path: snapshot.path })
-  return snapshot.role === "accounting"
+  const hasTextContent = [snapshot.base, snapshot.local, snapshot.destination].some(
+    (version) => version.content?.kind === "text",
+  )
+  return snapshot.role === "accounting" || hasTextContent
     ? resolveLocalText(open, snapshot, choice)
     : resolveLocalBinary(open, snapshot, choice)
 }
@@ -241,7 +250,7 @@ const resolveLocalText = async (
   const selected = choice.take === "manual" ? choice.text : localText
   const latest = choice.take === "manual"
     ? await destinationStillMatches(open, snapshot)
-    : await recapture(open, snapshot.path, "accounting").then((result) => result.ok && sameVersions(snapshot, result.value)
+    : await recapture(open, snapshot.path, snapshot.role ?? "unknown").then((result) => result.ok && sameVersions(snapshot, result.value)
       ? Ok(undefined)
       : result.ok ? Err({ at: "stale", path: snapshot.path }) : result)
   if (!latest.ok) return latest

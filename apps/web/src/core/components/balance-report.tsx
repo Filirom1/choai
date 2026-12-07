@@ -5,6 +5,7 @@ import type { BalanceReport, MixedAmount } from "~/core/hledger/wire"
 import { journal } from "~/core/journal/store"
 import { useQuery } from "~/core/journal/query"
 import { askBalance, type BalanceKind } from "~/core/reports/ask"
+import { creditsOf, debitsOf } from "~/core/reports/columns"
 import { linesOf, type Line } from "~/core/reports/tree"
 import { getOrUndefined, matchResource } from "~/core/lib/monad"
 import { TroubleNote } from "./trouble-note"
@@ -34,7 +35,7 @@ export function BalanceReportView(props: {
         Loading: () => <Waiting />,
         Err: (trouble) => <TroubleNote trouble={trouble} />,
         Ok: (data) => (
-          <Rows report={data} nothingToShow={props.nothingToShow} chosen={props.chosen} onChosen={props.onChosen} />
+          <Rows report={data} kind={props.kind} nothingToShow={props.nothingToShow} chosen={props.chosen} onChosen={props.onChosen} />
         ),
       })}
     </Show>
@@ -49,7 +50,7 @@ export interface Choosing {
   onChosen?: (account: string) => void
 }
 
-function Rows(props: { report: BalanceReport; nothingToShow: string } & Choosing): JSX.Element {
+function Rows(props: { report: BalanceReport; kind: BalanceKind; nothingToShow: string } & Choosing): JSX.Element {
   return (
     <Show
       when={props.report.prRows.length > 0}
@@ -57,13 +58,24 @@ function Rows(props: { report: BalanceReport; nothingToShow: string } & Choosing
     >
       <div class="max-w-2xl">
         <table class="w-full text-sm">
+          <Show when={props.kind === "incomestatement"}>
+            <thead>
+              <tr class="border-b text-xs text-muted-foreground">
+                <th class="py-1 text-left font-medium">{t("incomeStatement.account")}</th>
+                <th class="py-1 text-right font-medium">{t("incomeStatement.debit")}</th>
+                <th class="py-1 text-right font-medium">{t("incomeStatement.credit")}</th>
+              </tr>
+            </thead>
+          </Show>
           <tbody>
-            <For each={linesOf(props.report.prRows)}>{(line) => <AccountRow line={line} chosen={props.chosen} onChosen={props.onChosen} />}</For>
+            <For each={linesOf(props.report.prRows)}>{(line) => <AccountRow line={line} kind={props.kind} chosen={props.chosen} onChosen={props.onChosen} />}</For>
           </tbody>
           <tfoot>
             <tr class="border-t font-medium">
-              <td class="py-2">{t("report.total")}</td>
-              <Amount value={props.report.prTotals.prrTotal} class="py-2" />
+              <td class="py-2">{props.kind === "incomestatement" ? t("incomeStatement.net") : t("report.total")}</td>
+              <Show when={props.kind === "incomestatement"} fallback={<Amount value={props.report.prTotals.prrTotal} class="py-2" />}>
+                <td class="py-2 text-right font-mono tabular-nums" colSpan={2}>{formatMixed(props.report.prTotals.prrTotal)}</td>
+              </Show>
             </tr>
           </tfoot>
         </table>
@@ -72,7 +84,7 @@ function Rows(props: { report: BalanceReport; nothingToShow: string } & Choosing
   )
 }
 
-function AccountRow(props: { line: Line } & Choosing): JSX.Element {
+function AccountRow(props: { line: Line; kind: BalanceKind } & Choosing): JSX.Element {
   return (
     <tr
       class="border-b border-border/50 last:border-0"
@@ -87,7 +99,12 @@ function AccountRow(props: { line: Line } & Choosing): JSX.Element {
           {props.line.label}
         </AccountName>
       </td>
-      <Amount value={props.line.amount} class="py-1" />
+      <Show when={props.kind === "incomestatement"} fallback={<Amount value={props.line.amount} class="py-1" />}>
+        <>
+          <Amount value={debitsOf(props.line.amount)} class="py-1" />
+          <Amount value={creditsOf(props.line.amount)} class="py-1" />
+        </>
+      </Show>
     </tr>
   )
 }

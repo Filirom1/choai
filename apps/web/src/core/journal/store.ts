@@ -1097,21 +1097,27 @@ export const changedOnDisk = async (book: OpenJournal): Promise<Result<readonly 
 }
 
 /** Write only changed files and keep the baseline after each successful filesystem write. */
-export const saveToLocalFolder = (): Promise<Result<void, LocalTrouble>> => localWork.through(async () => {
+export const saveToLocalFolder = (onlyPaths?: readonly string[]): Promise<Result<void, LocalTrouble>> => localWork.through(async () => {
   const open = getOrUndefined(opened())
   if (open?.local === undefined) return Err({ at: "not-linked" })
-  const companions = await Promise.all(open.source.attachments.filter(({ path }) => !isHiddenPath(path)).map(async ({ path }) => {
+  const selected = onlyPaths === undefined ? undefined : new Set(onlyPaths)
+  const companions = await Promise.all(open.source.attachments.filter(({ path }) =>
+    !isHiddenPath(path) && (selected === undefined || selected.has(path)),
+  ).map(async ({ path }) => {
     const blob = await loadAttachment(open.bookId, path)
     return blob === undefined ? undefined : { path, blob }
   }))
-  const missing = open.source.attachments.find((attachment) => !isHiddenPath(attachment.path) && !companions.some((one) => one?.path === attachment.path))
+  const missing = open.source.attachments.find((attachment) =>
+    !isHiddenPath(attachment.path) && (selected === undefined || selected.has(attachment.path)) &&
+    !companions.some((one) => one?.path === attachment.path),
+  )
   if (missing !== undefined) return Err({ at: "changed", path: missing.path })
   const result = await saveLocalFolder(open.local, open.source.files, async (local) => {
     const current = getOrUndefined(opened())
     const updated = { ...(current?.bookId === open.bookId ? current : open), local }
     if (current?.bookId === open.bookId) setOpened(Some(updated))
     await keepOnThisDevice(updated)
-  }, companions.flatMap((one) => one === undefined ? [] : [one]))
+  }, companions.flatMap((one) => one === undefined ? [] : [one]), onlyPaths)
   return result.ok ? Ok(undefined) : result
 })
 

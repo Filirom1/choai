@@ -78,3 +78,77 @@ test("native hledger import proposes transactions and .latest together", async (
   })
   expect(await page.evaluate(() => window.choai.journal.text({}))).not.toEqual(before)
 })
+
+test("CSV preview lets each generated entry be selected independently", async ({ page }) => {
+  await openTheDemo(page)
+  const csvPath = "imports/csv/statement.csv"
+  const rulesPath = "imports/rules/statement.csv.rules"
+  const saved = await page.evaluate(async ({ csvPath, rulesPath }) => {
+    const served = (path: string): Promise<unknown> => import(/* @vite-ignore */ `/src/core/${path}.ts`)
+    const importer = (await served("statement/hledger-import")) as typeof import("~/core/statement/hledger-import")
+    return importer.keepImportFiles({
+      [csvPath]: "date,description,amount\n2026-04-04,Coffee,-4.50\n2026-04-05,Books,-12.00\n",
+      [rulesPath]: [
+        "fields date, description, amount",
+        "date-format %Y-%m-%d",
+        "skip 1",
+        "account1 assets:bank:checking",
+        "account2 expenses:food",
+        "",
+      ].join("\n"),
+    })
+  }, { csvPath, rulesPath })
+  expect(saved.ok).toBe(true)
+  const beforeProposal = await page.evaluate(() => window.choai.journal.text({}))
+
+  await page.getByRole("button", { name: "Import CSV" }).click()
+  await page.getByLabel("CSV file").selectOption(csvPath)
+  await page.getByLabel("Rules file").selectOption(rulesPath)
+  await page.getByRole("button", { name: "Preview entries" }).click()
+  await expect(page.getByText("2026-04-04 · Coffee")).toBeVisible()
+  await expect(page.getByText("2026-04-05 · Books")).toBeVisible()
+
+  const firstSummary = page.getByText("2026-04-04 · Coffee")
+  await firstSummary.click()
+  const firstPayee = page.getByLabel("Payee")
+  await expect(firstPayee).toBeVisible()
+  expect(await firstPayee.getAttribute("list")).not.toBeNull()
+  await expect.poll(() => firstPayee.evaluate((input) => {
+    const list = input.getAttribute("list")
+    return list === null ? 0 : document.getElementById(list)?.querySelectorAll("option").length ?? 0
+  })).toBeGreaterThan(0)
+  await firstPayee.fill("Edited coffee")
+  await firstSummary.click()
+
+  const secondSummary = page.getByText("2026-04-05 · Books")
+  await secondSummary.click()
+  const secondPayee = page.getByLabel("Payee")
+  await expect(secondPayee).toHaveValue("Books")
+  await secondSummary.click()
+  await firstSummary.click()
+  await expect(page.getByLabel("Payee")).toHaveValue("Edited coffee")
+  await firstSummary.click()
+
+  const booksEntry = page.getByRole("checkbox", { name: "Import entry 2: 2026-04-05 · Books" })
+  await expect(booksEntry).toBeChecked()
+  await booksEntry.uncheck()
+  await expect(page.getByText("1 of 2 selected")).toBeVisible()
+
+  await expect(await page.evaluate(() => window.choai.journal.text({}))).toEqual(beforeProposal)
+  await page.getByRole("button", { name: "Import 1 entries" }).click()
+  await expect(page.getByRole("status")).toHaveText("1 added; 1 skipped.")
+  await expect.poll(async () => {
+    const summary = await page.evaluate(() => window.choai.journal.summary({}))
+    return summary.ok ? summary.value.transactions : 0
+  }).toBe(10)
+  const importedText = await page.evaluate(() => window.choai.journal.text({}))
+  expect(importedText).toContain("Edited coffee")
+  expect(importedText).not.toContain("2026-04-05 Books")
+
+  const checkpointed = await page.evaluate(async ({ csvPath, rulesPath }) => {
+    const served = (path: string): Promise<unknown> => import(/* @vite-ignore */ `/src/core/${path}.ts`)
+    const importer = (await served("statement/hledger-import")) as typeof import("~/core/statement/hledger-import")
+    return importer.readCsvWithRules(csvPath, rulesPath)
+  }, { csvPath, rulesPath })
+  expect(checkpointed.ok && checkpointed.value.transactions).toHaveLength(0)
+})

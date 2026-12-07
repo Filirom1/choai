@@ -2,6 +2,7 @@ import { For, Show, createSignal, type JSX } from "solid-js"
 import { useLocation } from "@solidjs/router"
 
 import { GoogleDrivePanel } from "~/core/components/google-drive-panel"
+import { push as pushDrive } from "~/core/google-drive"
 import { GoogleDriveHistory } from "~/core/components/google-drive-history"
 import { Button } from "~/core/components/ui/button"
 import { LocalSyncPanel } from "~/core/components/local-sync-panel"
@@ -10,7 +11,7 @@ import { pendingChangesNow } from "~/core/components/git/kept-in-view"
 import { pageOf } from "~/core/address/address"
 import { addressOf, lookingAt } from "~/core/components/git/looking"
 import { useMoves } from "~/core/address/moves"
-import { canOpenFolder, journal, openFiles, openFolder, opening, setLocalFolderActive } from "~/core/journal/store"
+import { canOpenFolder, journal, openFiles, openFolder, opening, saveToLocalFolder, setLocalFolderActive } from "~/core/journal/store"
 import { putDown } from "~/core/journal/switching"
 import { isGoogleDriveRemote, type GoogleDriveRemote } from "~/core/journal/remote"
 import { getOrUndefined } from "~/core/lib/monad"
@@ -23,6 +24,11 @@ export default function Remotes(): JSX.Element {
   const [importingFromDrive, setImportingFromDrive] = createSignal(true)
   let folderChooser!: HTMLInputElement
   const current = () => getOrUndefined(journal())
+  const sendDriveFile = async (path: string) => {
+    const result = await pushDrive(path)
+    if (result.ok) moves.goTo(addressOf({ at: "drive" }))
+    return result
+  }
   const looking = () => lookingAt(pageOf(location.hash))
   const changing = () => {
     const now = looking()
@@ -66,7 +72,10 @@ export default function Remotes(): JSX.Element {
     if (destination !== undefined) moves.goTo(addressOf(destination.looking))
   }
   if (looking().at === "remote-change") {
-    return <p role="status" class="text-sm text-muted-foreground">{t("remotes.checkingRemoteChanges")}</p>
+    const checking = current()?.remote === undefined
+      ? t("remotes.checkingLocalChanges")
+      : t("remotes.checkingRemoteChanges")
+    return <p role="status" class="text-sm text-muted-foreground">{checking}</p>
   }
   return (
     <div class="flex w-full flex-col gap-5">
@@ -130,7 +139,7 @@ export default function Remotes(): JSX.Element {
                 <GoogleDrivePanel bound={{ into: "new-book", taken: moves.toTheJournal }} />
               </Show>
             }>
-              <PendingChangeView path={changing()} files={pendingChangesNow() ?? []} since={t("git.sinceSent")} back={t("remotes.backToSync")} backHref={addressOf({ at: "drive" })} emptyMessage={t("remotes.noPendingChanges")} />
+              <PendingChangeView path={changing()} files={pendingChangesNow() ?? []} since={t("git.sinceSent")} back={t("remotes.backToSync")} backHref={addressOf({ at: "drive" })} emptyMessage={t("remotes.noPendingChanges")} send={sendDriveFile} />
             </Show>
           }>
             <Show when={driveRemote()}>{(remote) => (
@@ -149,7 +158,7 @@ export default function Remotes(): JSX.Element {
             <LocalSyncPanel />
           </Show>
         }>
-          <PendingChangeView path={changing()} files={pendingChangesNow() ?? []} since={t("git.sinceSaved")} back={t("remotes.backToSync")} backHref={addressOf({ at: "local" })} emptyMessage={t("remotes.noPendingChanges")} />
+          <PendingChangeView path={changing()} files={pendingChangesNow() ?? []} since={t("git.sinceSaved")} back={t("remotes.backToSync")} backHref={addressOf({ at: "local" })} emptyMessage={t("remotes.noPendingChanges")} save={(path) => saveToLocalFolder([path])} />
         </Show>
       </Show>
     </div>

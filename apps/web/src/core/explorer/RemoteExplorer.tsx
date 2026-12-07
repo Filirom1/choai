@@ -19,7 +19,6 @@ import { REMOTES, appPath, pageOf } from "~/core/address/address"
 import { useMoves } from "~/core/address/moves"
 import { getOrUndefined, type Result } from "~/core/lib/monad"
 import { t } from "~/core/i18n"
-import { requestRemoteReview } from "~/core/sync/review-request"
 
 /**
  * The destinations and actions available for the open journal, with local
@@ -87,10 +86,7 @@ export function RemoteExplorer(props: {
         : failed
           ? t("remotes.remoteUnavailable")
           : t("remotes.noRemoteChanges")
-  const reviewRemoteChange = (path: string): void => {
-    requestRemoteReview(path)
-    go({ at: "remote-change", path })
-  }
+  const reviewRemoteChange = (path: string): void => go({ at: "remote-change", path })
 
   const go = (looking: Looking): void => {
     moves.goTo(addressOf(looking))

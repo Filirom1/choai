@@ -235,8 +235,7 @@ test("the graph is a hundred commits at a time, and the next hundred are read wh
  * source control button, and its list says so and leads to taking; taking
  * agrees again, and the mark goes.
  */
-test("an unreadable destination copy opens the editor and can be corrected", async ({ page }) => {
-  const changed = `${JOURNAL}\n2026-07-05 Grocer\n    expenses:food  $32.80\n    assets:bank:checking\n`
+test("an unreadable destination copy is rejected without another confirmation", async ({ page }) => {
   const unreadable = `${JOURNAL}\n2026-07-05 Grocer\n    expenses:food  $32.80\n    assets:bank:checking  $1.00\n`
   let remoteText = JOURNAL
   let remoteSha = "abc123"
@@ -262,29 +261,24 @@ test("an unreadable destination copy opens the editor and can be corrected", asy
   remoteSha = "phone-sha"
   await page.goto("/journal")
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-  await page.getByRole("button", { name: "Compare and sync" }).click()
+  await page.getByRole("button", { name: "Review changes" }).click()
   await expect(page.getByRole("heading", { name: "Compare copies" })).toBeVisible()
-  await expect(page.getByText("Take destination", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Accept changes" })).toBeVisible()
   await expect(page.getByText("2026-07-05 Grocer").first()).toBeVisible()
   expect(await page.evaluate(() => window.choai.journal.text({ path: "main.journal" }))).toMatchObject({
     ok: true,
     value: { text: JOURNAL },
   })
 
-  await page.getByRole("button", { name: "Take destination" }).click()
-  await expect(page.getByText("The journal cannot be read with this text.")).toBeVisible()
+  await page.getByRole("button", { name: "Accept changes" }).click()
+  await expect(page.getByText("This version cannot be read as a journal")).toBeVisible()
   await expect(page.getByText("A transaction does not balance.")).toBeVisible()
-  const editor = page.getByLabel("Text to keep")
-  await expect(editor).toHaveValue(unreadable)
-  await editor.fill(changed)
-  await page.getByRole("button", { name: "Continue", exact: true }).click()
-  await expect(page.getByText("The journal can be read.")).toBeVisible()
-  await expect(page.getByText(/writes the edited/)).toBeVisible()
-  await page.getByRole("button", { name: "Confirm and apply" }).click()
-  await expect.poll(async () => page.evaluate(() => window.choai.journal.text({ path: "main.journal" }))).toMatchObject({
+  expect(await page.evaluate(() => window.choai.journal.text({ path: "main.journal" }))).toMatchObject({
     ok: true,
-    value: { text: changed },
+    value: { text: JOURNAL },
   })
+  await page.getByRole("button", { name: "Keep my copy" }).click()
+  await expect(page.getByRole("heading", { name: "Compare copies" })).toBeHidden()
 })
 
 test("a known destination-only journal file is automatically validated and adopted", async ({ page }) => {
@@ -317,7 +311,7 @@ test("a known destination-only journal file is automatically validated and adopt
   await expect.poll(async () => (await page.evaluate(() => window.choai?.journal.summary({})))?.ok).toBe(true)
   await expect.poll(() => treeReads).toBeGreaterThan(previousTreeReads)
   await expect.poll(() => transactionReads).toBeGreaterThan(0)
-  const compare = page.getByRole("button", { name: "Compare and sync" })
+  const compare = page.getByRole("button", { name: "Review changes" })
   await expect(compare).toBeVisible()
   await compare.click({ force: true })
   await expect(page.getByRole("heading", { name: "transactions.journal" })).toHaveCount(0)
@@ -347,15 +341,16 @@ test("an unknown destination file can only be exported or deferred", async ({ pa
   await page.goto("/journal")
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await expect.poll(async () => (await page.evaluate(() => window.choai?.journal.summary({})))?.ok).toBe(true)
-  const compare = page.getByRole("button", { name: "Compare and sync" })
+  const compare = page.getByRole("button", { name: "Review changes" })
   await expect(compare).toBeVisible()
   await compare.click({ force: true })
   await expect(page.getByRole("heading", { name: "archive.opaque" })).toBeVisible()
-  await expect(page.getByText(/This file type is unknown/)).toBeVisible()
-  await expect(page.getByRole("button", { name: "Keep this copy" })).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "Take destination" })).toHaveCount(0)
+  await expect(page.getByText("This file cannot be changed here.")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Keep my copy" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Accept changes" })).toHaveCount(0)
   const downloadReady = page.waitForEvent("download")
-  await page.getByRole("button", { name: "Export destination copy" }).click()
+  await page.getByRole("button", { name: "More options" }).click()
+  await page.getByRole("button", { name: "Export this file" }).click()
   const download = await downloadReady
   expect(download.suggestedFilename()).toBe("archive.opaque")
   const localPath = await download.path()
@@ -364,7 +359,7 @@ test("an unknown destination file can only be exported or deferred", async ({ pa
   expect(await page.evaluate(() => window.choai.journal.text({ path: "archive.opaque" }))).toMatchObject({ ok: false })
 })
 
-test("an unfinished comparison and its choice return after reopening", async ({ page }) => {
+test("an unfinished comparison returns after reopening", async ({ page }) => {
   let remoteText = JOURNAL
   let remoteSha = "abc123"
   await page.route("**/api.github.com/**", (route) => {
@@ -385,15 +380,14 @@ test("an unfinished comparison and its choice return after reopening", async ({ 
   remoteText = `${JOURNAL} ; revised remotely\n`
   remoteSha = "phone-sha"
   await page.goto("/journal")
-  await page.getByRole("button", { name: "Compare and sync" }).click()
+  await page.getByRole("button", { name: "Review changes" }).click()
   await expect(page.getByRole("heading", { name: "Compare copies" })).toBeVisible()
-  await page.getByRole("button", { name: "Keep this copy" }).click()
-  await page.getByRole("button", { name: "Close and decide later" }).click()
+  await page.getByRole("button", { name: "Later" }).click()
   await expect(page.getByRole("heading", { name: "Compare copies" })).toBeHidden()
 
   await page.reload()
   await expect(page.getByRole("heading", { name: "Compare copies" })).toBeVisible()
-  await expect(page.getByRole("button", { name: "Keep this copy", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Keep my copy", exact: true })).toBeVisible()
 })
 
 test("a version changed after comparison is not overwritten", async ({ page }) => {
@@ -422,14 +416,12 @@ test("a version changed after comparison is not overwritten", async ({ page }) =
   remoteText = `${JOURNAL} ; revised remotely\n`
   remoteSha = "phone-sha"
   await page.goto("/journal")
-  await page.getByRole("button", { name: "Compare and sync" }).click()
+  await page.getByRole("button", { name: "Review changes" }).click()
   await expect(page.getByRole("heading", { name: "Compare copies" })).toBeVisible()
 
   remoteText = `${JOURNAL} ; changed again\n`
   remoteSha = "new-phone-sha"
-  await page.getByRole("button", { name: "Keep this copy" }).click()
-  await expect(page.getByText("The journal can be read.")).toBeVisible()
-  await page.getByRole("button", { name: "Confirm and apply" }).click()
+  await page.getByRole("button", { name: "Keep my copy" }).click()
   await expect(page.getByText("; changed again", { exact: false }).first()).toBeVisible()
   await expect(page.getByText(/changed after this comparison/)).toHaveCount(0)
   expect(writes).toEqual([])

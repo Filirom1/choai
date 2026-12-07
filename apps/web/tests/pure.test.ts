@@ -1090,6 +1090,11 @@ describe("where the app is, as the address says it", () => {
     expect(readFragment("#work+edit")).toEqual({ page: "", layers: ["work", "edit"] })
     expect(readFragment("")).toEqual({ page: "", layers: [] })
     expect(pageOf("#change=a%2Bb.journal+compose")).toBe("#change=a%2Bb.journal")
+    expect(pageOf("#remote-change=import%2Fstaging%2F00022882101.csv+work")).toBe("#remote-change=import%2Fstaging%2F00022882101.csv")
+    expect(lookingAt(pageOf("#remote-change=import%2Fstaging%2F00022882101.csv+work"))).toEqual({
+      at: "remote-change",
+      path: "import/staging/00022882101.csv",
+    })
     expect(pageOf("#work")).toBe("")
   })
 

@@ -210,6 +210,23 @@ test("the trial balance is the first of the financial statements, in name and on
   await expect(page.getByRole("heading", { name: "Balance sheet" })).toBeVisible()
 })
 
+test("the income statement separates debit expenses from credit revenue", async ({ page }) => {
+  await openTheDemo(page)
+  await page.goto("/reports#income-statement")
+
+  await expect(page.getByRole("columnheader", { name: "Account" })).toBeVisible()
+  await expect(page.getByRole("columnheader", { name: "Debit" })).toBeVisible()
+  await expect(page.getByRole("columnheader", { name: "Credit" })).toBeVisible()
+
+  const food = page.getByRole("row").filter({ has: page.getByTitle("expenses:food", { exact: true }) })
+  await expect(food.getByRole("cell").nth(1)).toHaveText("$247.15")
+  await expect(food.getByRole("cell").nth(2)).toHaveText("")
+
+  const salary = page.getByRole("row").filter({ has: page.getByTitle("income:salary", { exact: true }) })
+  await expect(salary.getByRole("cell").nth(1)).toHaveText("")
+  await expect(salary.getByRole("cell").nth(2)).toHaveText("$6,200.00")
+})
+
 /** The panel beside the statements, which is where a ledger is read. */
 const dock = (page: Page) => page.locator("aside").last()
 

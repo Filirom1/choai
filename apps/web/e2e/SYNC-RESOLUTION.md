@@ -17,23 +17,23 @@ Stub GitHub requests with `page.route`; do not use a real token or repository.
 - A CSV and its managed `.latest.<name>.csv` checkpoint are accepted from the destination together only when the destination checkpoint contains a valid, strictly later ISO date. CSV is applied before its checkpoint; missing, malformed, equal, or older dates stay in manual review.
 - Any automatic action whose captured destination has moved on, or whose candidate fails hledger, remains pending and is surfaced for review; automatic choices use the same provider revalidation as manual choices.
 
-## GitHub — compare, confirm, write
+## GitHub — compare and choose
 
 - A remote change is captured; inspecting it does not change local files or the remote SHA.
-- “Keep this copy”, “Take destination”, and a manual result selected during review are checked by hledger before the separate confirmation.
-- When a selected text cannot be read by hledger, its error is shown and the editor opens with that text so it can be corrected; nothing changes until a readable result is confirmed.
+- The comparison shows only colored additions and removals: `+` is incoming, `−` is removed. “Accept changes” takes the captured destination version; “Keep my copy” keeps the current version. Either action applies directly after hledger preflight, with no second confirmation.
+- If the accepted text cannot be read by hledger, its error is shown and neither copy changes. The user can keep their copy or compare again.
 - If the SHA changes after comparison, the write is refused; the UI marks the capture stale and offers a fresh comparison.
-- A local deletion against an unchanged remote file deletes the remote blob only after an explicit choice and confirmation; the captured SHA is used.
-- A remote deletion against an unchanged local file deletes the local file only after an explicit choice and confirmation; the resulting journal must pass hledger.
-- Known binary companions show size/state, never a text diff; a new destination-only known companion may be adopted automatically, while other version conflicts require an explicit choice and revalidation.
+- A local deletion against an unchanged remote file deletes the remote blob after “Keep my copy”; the captured SHA is used.
+- A remote deletion against an unchanged local file deletes the local file after “Accept changes”; the resulting journal must pass hledger.
+- Known binary companions have no text diff; a new destination-only known companion may be adopted automatically, while other version conflicts require an explicit choice and revalidation.
 - A remote binary changed after comparison cannot be adopted locally.
-- An unknown remote file is treated as binary, is not imported into hledger files, and is not overwritten/deleted; export downloads the captured bytes, while “decide later” leaves it pending.
+- An unknown remote file is treated as binary, is not imported into hledger files, and cannot be overwritten or deleted here. Export is under “More options”; “Later” leaves it pending.
 - An interrupted multi-file push reports paths already written and paths remaining; retry does not rewrite completed paths.
 
 ## IndexedDB recovery
 
-- Reloading with an unfinished session restores choices and manual text when all captured versions still match.
-- Closing the comparison without applying changes neither copy and leaves the comparison recoverable.
+- Reloading with an unfinished session restores it when all captured versions still match.
+- Choosing “Later” changes neither copy and leaves the comparison recoverable.
 - If a version differs after reload, the old choice is not applied; the UI visibly invalidates the capture and offers a fresh one.
 - After full resolution, the session is removed. If IndexedDB fails temporarily, the persistence error is visible and a reload does not present an already-resolved conflict as active.
 
@@ -48,11 +48,12 @@ Stub GitHub requests with `page.route`; do not use a real token or repository.
 
 ## Local-folder resolution — mocked browser scenarios, still unverified
 
-- Read-write permission is requested in the confirmation action; a permission change or refusal writes nothing.
+- Read-write permission is requested by the selected action; refusal writes nothing.
 - Replacing a reviewed destination file between comparison and write is detected using time, size, and content identity.
 - A known binary companion with an unchanged captured baseline can be replaced; an external binary edit is stale.
 - Deleting a reviewed local or destination version affects only that path and leaves the other files unchanged.
 - Unknown binary files export only the reviewed bytes and cannot be adopted or merged.
+- A changed file can be saved directly from its detail with one action; its disk version is rechecked before writing, and unrelated files are left alone. Discard remains available beside it.
 - If a write fails midway, the updated baseline permits a safe retry of only the files not yet written.
 
 ## Drive and local folder — interim safety guards

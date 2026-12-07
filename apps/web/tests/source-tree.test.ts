@@ -22,6 +22,19 @@ test("materializes nested folders while keeping files in name order", () => {
   ])
 })
 
+test("returns each path once when a source file is also listed as an attachment", () => {
+  expect(sourceTree([
+    "import/staging/00022882101.csv",
+    "import/staging/00022882101.csv",
+  ])).toEqual([
+    { kind: "folder", path: "import", children: [
+      { kind: "folder", path: "import/staging", children: [
+        { kind: "file", path: "import/staging/00022882101.csv" },
+      ] },
+    ] },
+  ])
+})
+
 test("returns an empty tree for an empty path list", () => {
   expect(sourceTree([])).toEqual([])
 })

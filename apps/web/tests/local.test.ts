@@ -81,6 +81,23 @@ describe("original folder", () => {
     for (const path of ["", "/main.journal", "../main.journal", "a/../b", "a//b", "a/./b", "a\\b"]) expect(safeLocalPath(path)).toBe(false)
   })
 
+  test("saves a selected latest checkpoint without rewriting its CSV", async () => {
+    const csv = "import/staging/00022882101.csv"
+    const latest = "import/staging/.latest.00022882101.csv"
+    const folder = folderWith({ [csv]: "rows", [latest]: "2025-01-01\n" })
+    const result = await saveLocalFolder(
+      { handle: folder.handle, base: { [csv]: "rows", [latest]: "2025-01-01\n" } },
+      { [csv]: "rows", [latest]: "2025-01-02\n" },
+      undefined,
+      [],
+      [latest],
+    )
+    expect(result.ok).toBe(true)
+    expect(folder.writes).toEqual([latest])
+    expect(folder.disk.get(csv)).toBe("rows")
+    expect(folder.disk.get(latest)).toBe("2025-01-02\n")
+  })
+
   test("saves changed and new nested files, not untouched files", async () => {
     const folder = folderWith({ "main.journal": "a", "accounts.journal": "b" })
     const result = await saveLocalFolder({ handle: folder.handle, base: { "main.journal": "a", "accounts.journal": "b" } }, {
@@ -96,6 +113,21 @@ describe("original folder", () => {
     const result = await saveLocalFolder({ handle: folder.handle, base: { "main.journal": "a", "accounts.journal": "b" } }, { "main.journal": "a", "accounts.journal": "c" })
     expect(result).toEqual({ ok: false, error: { at: "changed", path: "main.journal" } })
     expect(folder.writes).toEqual([])
+  })
+
+  test("saving one changed file leaves unrelated disk changes alone", async () => {
+    const folder = folderWith({ "main.journal": "a", "accounts.journal": "external" })
+    const result = await saveLocalFolder(
+      { handle: folder.handle, base: { "main.journal": "a", "accounts.journal": "b" } },
+      { "main.journal": "changed", "accounts.journal": "browser edit" },
+      undefined,
+      [],
+      ["main.journal"],
+    )
+    expect(result.ok).toBe(true)
+    expect(folder.writes).toEqual(["main.journal"])
+    expect(folder.disk.get("main.journal")).toBe("changed")
+    expect(folder.disk.get("accounts.journal")).toBe("external")
   })
 
   test("a missing original or a colliding new file is not overwritten", async () => {

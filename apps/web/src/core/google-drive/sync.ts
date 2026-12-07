@@ -350,19 +350,23 @@ export const behind = async (): Promise<Result<readonly string[], Snag>> => {
   ])])
 }
 
-export const push = async (): Promise<Result<Outcome, Snag>> => {
+export const push = async (onlyPath?: string): Promise<Result<Outcome, Snag>> => {
   const reach = await reachable()
   if (!reach.ok) return reach
   const { token, open, remote } = reach.value
+  if (onlyPath !== undefined && !safePath(onlyPath)) return Err({ at: "no-place" })
   const changedAtDestination = await behind()
   if (!changedAtDestination.ok) return changedAtDestination
   const destinationConflict = blockedSync("push", [], changedAtDestination.value)
   if (destinationConflict !== undefined) return Err({ at: "conflict", path: destinationConflict.paths[0] ?? "" })
   const tree = await filesIn(token, remote)
   if (!tree.ok) return tree
-  const repaired = await repairMisplacedBookConfig(token, remote, open, tree.value)
+  const repaired = onlyPath === undefined
+    ? await repairMisplacedBookConfig(token, remote, open, tree.value)
+    : Ok(false)
   if (!repaired.ok) return repaired
-  const changes = await changedFiles(open.bookId, open.source.files)
+  const changes = (await changedFiles(open.bookId, open.source.files))
+    .filter((change) => onlyPath === undefined || change.path === onlyPath)
 
   type Prepared = { readonly change: Unsent; readonly current?: LocatedFile; readonly agreement?: DriveAgreement }
   const prepared: readonly Result<Prepared, Snag>[] = await Promise.all(changes.map(async (change): Promise<Result<Prepared, Snag>> => {
@@ -375,9 +379,9 @@ export const push = async (): Promise<Result<Outcome, Snag>> => {
   const blocked = prepared.find((item) => !item.ok)
   if (blocked !== undefined && !blocked.ok) return blocked
 
-  const attachments = await pushAttachments(token, remote, open, tree.value)
+  const attachments = onlyPath === undefined ? await pushAttachments(token, remote, open, tree.value) : Ok([])
   if (!attachments.ok) return attachments
-  const renamed = await pushRenamedAttachments(token, remote, open)
+  const renamed = onlyPath === undefined ? await pushRenamedAttachments(token, remote, open) : Ok([])
   if (!renamed.ok) return renamed
   if (changes.length === 0 && attachments.value.length === 0 && renamed.value.length === 0 && !repaired.value) {
     return Ok({ did: "nothing" })
